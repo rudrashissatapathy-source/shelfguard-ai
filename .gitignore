@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.venv/
+venv/
+env/
+
+# Models & large local datasets (commit small demo artifacts selectively)
+*.csv
+*.zip
+!assets/samples/*.jpg
+!assets/samples/*.png
+
+# OS & Editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.pytest_cache/

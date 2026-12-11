@@ -1,0 +1,420 @@
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+# Ensure repo root is importable regardless of working directory
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
+
+import streamlit as st
+
+from app.charts import build_decay_timeline_figure, build_ledger_breakdown_figure
+from app.ledger import (
+    build_impact_entry,
+    ledger_to_dataframe,
+    seed_initial_ledger,
+    summarize_ledger,
+)
+from app.presets import (
+    ASSETS_SAMPLES_DIR,
+    CITY_OPTIONS,
+    SAMPLE_PRODUCE_SPECS,
+    TRANSIT_PRESETS,
+)
+from app.router import PRODUCT_CATALOG, TIER_META
+from core_ml import (
+    get_engine_status,
+    predict_produce_image,
+    predict_transit_spoilage,
+)
+from schemas import RoutingDecision, TransitInput
+
+
+def _apply_preset(preset_payload: TransitInput) -> None:
+    st.session_state["transit_product_type"] = preset_payload.product_type
+    st.session_state["transit_batch_weight_kg"] = float(preset_payload.batch_weight_kg)
+    st.session_state["transit_origin_city"] = preset_payload.origin_city
+    st.session_state["transit_destination_city"] = preset_payload.destination_city
+    st.session_state["transit_hours"] = float(preset_payload.transit_hours)
+    st.session_state["transit_storage_temp_c"] = float(preset_payload.storage_temp_c)
+    st.session_state["transit_humidity_pct"] = float(preset_payload.humidity_pct)
+    st.session_state["transit_ac_failure_hours"] = float(preset_payload.ac_failure_hours)
+
+
+def _apply_sample_produce(filename: str) -> None:
+    meta = SAMPLE_PRODUCE_SPECS[filename]
+    st.session_state["selected_sample_image"] = filename
+    st.session_state["scan_product_hint"] = meta["product_hint"]
+    st.session_state["scan_weight_kg"] = float(meta["batch_weight_kg"])
+    st.session_state["scan_temp_c"] = float(meta["storage_temp_c"])
+
+
+def _init_session_state() -> None:
+    if "ledger_entries" not in st.session_state:
+        st.session_state["ledger_entries"] = seed_initial_ledger()
+    if "batch_counter" not in st.session_state:
+        st.session_state["batch_counter"] = 104
+    if "transit_product_type" not in st.session_state:
+        _apply_preset(TRANSIT_PRESETS[0].payload)
+    if "selected_sample_image" not in st.session_state:
+        _apply_sample_produce("ripe_banana.png")
+
+
+def _render_routing_card(decision: RoutingDecision) -> None:
+    meta = TIER_META[decision.risk_tier]
+    st.markdown(
+        f"""
+        <div style="
+            background:{meta['bg']};
+            border:1.5px solid {meta['border']};
+            border-radius:12px;
+            padding:16px 18px;
+            margin-bottom:12px;
+        ">
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                <span style="font-weight:700;color:{meta['color']};font-size:0.95rem;">
+                    {meta['badge']}
+                </span>
+                <span style="font-weight:700;color:{meta['color']};font-size:0.95rem;">
+                    Recommended Discount: {decision.recommended_discount_pct}%
+                </span>
+            </div>
+            <div style="font-size:1.15rem;font-weight:700;color:#0F172A;margin-top:6px;">
+                {meta['headline']}
+            </div>
+            <div style="color:#1E293B;margin-top:6px;font-size:0.95rem;line-height:1.45;">
+                {decision.routing_action}
+            </div>
+            <div style="margin-top:10px;font-weight:700;color:{meta['color']};font-size:1rem;">
+                Estimated Batch Value Protected: ₹{decision.estimated_value_saved_inr:,.0f}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def _render_sidebar() -> None:
+    with st.sidebar:
+        st.markdown("## 🛡️ ShelfGuard AI")
+        st.caption("Dynamic Cold-Chain Shelf Life & Surplus Router")
+        st.divider()
+
+        summary = summarize_ledger(st.session_state["ledger_entries"])
+        st.markdown("### Live Session Impact")
+        st.metric("Food Saved", f"{summary['total_food_saved_kg']:,.1f} kg")
+        st.metric("Revenue Recovered", f"₹{summary['total_revenue_inr']:,.0f}")
+        st.metric("CO₂e Avoided", f"{summary['total_co2_kg']:,.1f} kg")
+
+        st.divider()
+        st.markdown("### Inference Engine Status")
+        status = get_engine_status()
+        for key, label in status.items():
+            st.caption(f"**{key.replace('_', ' ').title()}:** {label}")
+
+        st.divider()
+        st.info(
+            "**Zero-Hardware Fallback:** Works with Bluetooth/CSV logger inputs "
+            "or falls back automatically to route ambient weather + transit hours "
+            "for uninstrumented local trucks."
+        )
+
+
+def _render_transit_tab() -> None:
+    st.subheader("🚚 Cold-Chain Transit Simulator")
+    st.caption(
+        "Simulate real-time remaining shelf life vs. static printed expiry dates. "
+        "Pick a one-click scenario or drag the **AC Failure** slider."
+    )
+
+    st.markdown("**Quick Demo Presets (Zero Typing)**")
+    preset_cols = st.columns(len(TRANSIT_PRESETS))
+    for col, preset in zip(preset_cols, TRANSIT_PRESETS):
+        with col:
+            if st.button(preset.title, key=f"preset_{preset.preset_id}", use_container_width=True):
+                _apply_preset(preset.payload)
+                st.rerun()
+
+    st.divider()
+    left_col, right_col = st.columns([1.05, 1.45], gap="large")
+
+    with left_col:
+        st.markdown("#### Shipment & Storage Parameters")
+        product_keys = list(PRODUCT_CATALOG.keys())
+        product_type = st.selectbox(
+            "Perishable Category",
+            options=product_keys,
+            key="transit_product_type",
+            format_func=lambda k: f"{PRODUCT_CATALOG[k].display_name} ({PRODUCT_CATALOG[k].unit_label})",
+        )
+        unit = PRODUCT_CATALOG[product_type].unit_label
+        batch_weight_kg = st.number_input(
+            f"Batch Quantity ({unit})",
+            min_value=10.0,
+            max_value=10000.0,
+            step=25.0,
+            key="transit_batch_weight_kg",
+        )
+
+        city_col1, city_col2 = st.columns(2)
+        with city_col1:
+            origin_city = st.selectbox("Origin City", options=CITY_OPTIONS, key="transit_origin_city")
+        with city_col2:
+            destination_city = st.selectbox("Destination City", options=CITY_OPTIONS, key="transit_destination_city")
+
+        transit_hours = st.slider(
+            "Planned Transit Duration (hours)",
+            min_value=1.0,
+            max_value=48.0,
+            step=0.5,
+            key="transit_hours",
+        )
+        storage_temp_c = st.slider(
+            "Reefer / Storage Temperature (°C)",
+            min_value=0.0,
+            max_value=35.0,
+            step=0.5,
+            key="transit_storage_temp_c",
+        )
+        humidity_pct = st.slider(
+            "Chamber Relative Humidity (%)",
+            min_value=30.0,
+            max_value=100.0,
+            step=1.0,
+            key="transit_humidity_pct",
+        )
+        # Keep AC failure duration within planned transit hours when user shortens transit
+        if st.session_state["transit_ac_failure_hours"] > float(transit_hours):
+            st.session_state["transit_ac_failure_hours"] = float(transit_hours)
+        ac_failure_hours = st.slider(
+            "🔥 Truck AC / Cooling Failure Duration (hours)",
+            min_value=0.0,
+            max_value=float(transit_hours),
+            step=0.5,
+            key="transit_ac_failure_hours",
+            help="Drag this slider to simulate mid-route cooling compressor breakdown.",
+        )
+
+        current_input = TransitInput(
+            product_type=product_type,
+            batch_weight_kg=batch_weight_kg,
+            origin_city=origin_city,
+            destination_city=destination_city,
+            transit_hours=transit_hours,
+            storage_temp_c=storage_temp_c,
+            humidity_pct=humidity_pct,
+            ac_failure_hours=ac_failure_hours,
+        )
+
+    output = predict_transit_spoilage(current_input)
+
+    with right_col:
+        kpi1, kpi2, kpi3, kpi4 = st.columns(4)
+        kpi1.metric(
+            "Dynamic Shelf Life",
+            f"{output.remaining_shelf_life_hours:.1f} h",
+            delta=f"-{output.hours_lost_to_conditions:.1f} h lost",
+            delta_color="inverse",
+        )
+        kpi2.metric("Static Printed Date", f"{output.static_printed_hours:.0f} h")
+        kpi3.metric("Route Ambient Avg", f"{output.route_avg_temp_c:.1f} °C")
+        kpi4.metric("Markdown Trigger", f"{output.decision.recommended_discount_pct}%")
+
+        _render_routing_card(output.decision)
+        st.plotly_chart(
+            build_decay_timeline_figure(current_input, output),
+            use_container_width=True,
+        )
+
+        st.markdown("#### Top Risk Drivers")
+        for factor in output.top_risk_factors:
+            st.markdown(f"- {factor}")
+
+        if st.button("➕ Commit Batch to Impact Ledger", type="primary", key="log_transit_btn"):
+            batch_num = st.session_state["batch_counter"]
+            st.session_state["batch_counter"] += 1
+            entry = build_impact_entry(
+                batch_id=f"SG-{batch_num}",
+                source_mode="Transit Simulator",
+                product_type=current_input.product_type,
+                route_or_label=f"{current_input.origin_city} → {current_input.destination_city}",
+                batch_weight_kg=current_input.batch_weight_kg,
+                remaining_shelf_life_hours=output.remaining_shelf_life_hours,
+                decision=output.decision,
+            )
+            st.session_state["ledger_entries"].insert(0, entry)
+            st.toast(f"Logged {entry.batch_id} ({entry.risk_tier}) to Impact Ledger!")
+
+
+def _render_vision_tab() -> None:
+    st.subheader("📸 Produce Photo Quick-Scan")
+    st.caption(
+        "Combine visual surface-spoilage inspection with storage temperature to route retail or kirana batches."
+    )
+
+    sample_cols = st.columns(len(SAMPLE_PRODUCE_SPECS))
+    for col, (filename, meta) in zip(sample_cols, SAMPLE_PRODUCE_SPECS.items()):
+        with col:
+            if st.button(f"Sample: {meta['label']}", key=f"sample_{filename}", use_container_width=True):
+                _apply_sample_produce(filename)
+                st.rerun()
+
+    uploaded = st.file_uploader(
+        "Or upload a produce photo (JPG / PNG)",
+        type=["jpg", "jpeg", "png"],
+        key="produce_uploader",
+    )
+
+    sample_name = st.session_state["selected_sample_image"]
+    sample_meta = SAMPLE_PRODUCE_SPECS[sample_name]
+
+    ctrl_col1, ctrl_col2, ctrl_col3 = st.columns(3)
+    with ctrl_col1:
+        hint_options = ["apple", "banana", "tomato", "leafy_greens"]
+        product_hint = st.selectbox(
+            "Produce Type",
+            options=hint_options,
+            key="scan_product_hint",
+        )
+    with ctrl_col2:
+        scan_weight_kg = st.number_input(
+            "Lot Weight (kg)",
+            min_value=5.0,
+            max_value=5000.0,
+            step=10.0,
+            key="scan_weight_kg",
+        )
+    with ctrl_col3:
+        scan_temp_c = st.slider(
+            "Display / Storage Temp (°C)",
+            min_value=2.0,
+            max_value=38.0,
+            step=1.0,
+            key="scan_temp_c",
+        )
+
+    image_bytes: bytes | None = None
+    image_label = sample_meta["label"]
+    if uploaded is not None:
+        image_bytes = uploaded.getvalue()
+        image_label = uploaded.name
+    else:
+        sample_path = ASSETS_SAMPLES_DIR / sample_name
+        if sample_path.exists():
+            image_bytes = sample_path.read_bytes()
+
+    if image_bytes is None:
+        st.warning("No sample image found on disk. Upload a JPG or PNG image above to scan.")
+        return
+
+    vision_out = predict_produce_image(
+        image_bytes=image_bytes,
+        product_hint=product_hint,
+        storage_temp_c=scan_temp_c,
+        batch_weight_kg=scan_weight_kg,
+    )
+
+    img_col, res_col = st.columns([1.0, 1.5], gap="large")
+    with img_col:
+        st.image(image_bytes, caption=image_label, use_container_width=True)
+        st.progress(int(vision_out.freshness_score_pct), text=f"Visual Freshness Index: {vision_out.freshness_score_pct:.1f}/100")
+
+    with res_col:
+        m1, m2, m3 = st.columns(3)
+        m1.metric("Classification", vision_out.freshness_label)
+        m2.metric("Confidence", f"{vision_out.confidence_pct:.1f}%")
+        m3.metric("Est. Remaining Life", f"{vision_out.estimated_remaining_hours:.1f} h")
+
+        _render_routing_card(vision_out.decision)
+
+        st.markdown("#### Visual & Thermal Audit Cues")
+        for cue in vision_out.visual_cues:
+            st.markdown(f"- {cue}")
+
+        if st.button("➕ Commit Scan to Impact Ledger", type="primary", key="log_scan_btn"):
+            batch_num = st.session_state["batch_counter"]
+            st.session_state["batch_counter"] += 1
+            entry = build_impact_entry(
+                batch_id=f"SG-{batch_num}",
+                source_mode="Produce Quick-Scan",
+                product_type=product_hint,
+                route_or_label=image_label,
+                batch_weight_kg=scan_weight_kg,
+                remaining_shelf_life_hours=vision_out.estimated_remaining_hours,
+                decision=vision_out.decision,
+            )
+            st.session_state["ledger_entries"].insert(0, entry)
+            st.toast(f"Logged {entry.batch_id} ({entry.risk_tier}) to Impact Ledger!")
+
+
+def _render_ledger_tab() -> None:
+    st.subheader("📊 Surplus & Sustainability Impact Ledger")
+    st.caption(
+        "Cumulative food waste prevented, merchant value recovered (₹), and CO₂e emissions avoided across audited batches."
+    )
+
+    entries = st.session_state["ledger_entries"]
+    summary = summarize_ledger(entries)
+
+    c1, c2, c3, c4 = st.columns(4)
+    c1.metric("Total Food Saved", f"{summary['total_food_saved_kg']:,.1f} kg")
+    c2.metric("Merchant Value Recovered", f"₹{summary['total_revenue_inr']:,.0f}")
+    c3.metric("CO₂e Emissions Avoided", f"{summary['total_co2_kg']:,.1f} kg")
+    c4.metric("Active Rescues / Markdowns", f"{int(summary['rescued_batches'])} / {int(summary['total_batches'])}")
+
+    if entries:
+        st.plotly_chart(build_ledger_breakdown_figure(entries), use_container_width=True)
+        df = ledger_to_dataframe(entries)
+        st.dataframe(df, use_container_width=True, hide_index=True)
+
+        action_col1, action_col2 = st.columns([1, 4])
+        with action_col1:
+            st.download_button(
+                "⬇️ Export Ledger CSV",
+                data=df.to_csv(index=False).encode("utf-8"),
+                file_name="shelfguard_impact_ledger.csv",
+                mime="text/csv",
+                use_container_width=True,
+            )
+        with action_col2:
+            if st.button("🔄 Reset to Seed Demo Batches", key="reset_ledger_btn"):
+                st.session_state["ledger_entries"] = seed_initial_ledger()
+                st.rerun()
+    else:
+        st.info("No batches logged yet. Simulate a transit route or scan produce to add entries.")
+
+
+def main() -> None:
+    st.set_page_config(
+        page_title="ShelfGuard AI | Dynamic Cold-Chain & Surplus Router",
+        page_icon="🛡️",
+        layout="wide",
+        initial_sidebar_state="expanded",
+    )
+    _init_session_state()
+    _render_sidebar()
+
+    st.title("🛡️ ShelfGuard AI")
+    st.markdown(
+        "**Dynamic Shelf-Life Prediction & Save-Before-Spoil Routing** for Indian cold chains, dark stores, and kirana supply."
+    )
+
+    tab1, tab2, tab3 = st.tabs(
+        [
+            "🚚 Transit Simulator",
+            "📸 Produce Photo Quick-Scan",
+            "📊 Impact Ledger",
+        ]
+    )
+    with tab1:
+        _render_transit_tab()
+    with tab2:
+        _render_vision_tab()
+    with tab3:
+        _render_ledger_tab()
+
+
+if __name__ == "__main__":
+    main()
