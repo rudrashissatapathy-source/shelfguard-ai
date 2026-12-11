@@ -208,7 +208,19 @@ def _render_transit_tab() -> None:
             ac_failure_hours=ac_failure_hours,
         )
 
-    output = predict_transit_spoilage(current_input)
+    try:
+        from core_ml.transit_model import is_transit_model_available
+        from core_ml.transit_model import predict_transit_spoilage as _real_predict_transit
+    except ImportError:
+        is_transit_model_available = None
+        _real_predict_transit = None
+
+    if is_transit_model_available is not None and is_transit_model_available() and _real_predict_transit is not None:
+        output = _real_predict_transit(current_input)
+        is_real_ml = True
+    else:
+        output = predict_transit_spoilage(current_input)
+        is_real_ml = False
 
     with right_col:
         kpi1, kpi2, kpi3, kpi4 = st.columns(4)
@@ -228,9 +240,13 @@ def _render_transit_tab() -> None:
             use_container_width=True,
         )
 
-        st.markdown("#### Top Risk Drivers")
+        st.markdown("#### Top Risk Drivers (SHAP Attribution)" if is_real_ml else "#### Top Risk Drivers")
         for factor in output.top_risk_factors:
             st.markdown(f"- {factor}")
+        engine_diag = get_engine_status()
+        st.caption(
+            f"Transit Engine: {engine_diag['transit_model']} · Weather: {engine_diag['weather_source']}"
+        )
 
         if st.button("➕ Commit Batch to Impact Ledger", type="primary", key="log_transit_btn"):
             batch_num = st.session_state["batch_counter"]
