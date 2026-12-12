@@ -10,6 +10,7 @@ if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 import streamlit as st
+import streamlit.components.v1 as components
 
 from app.charts import build_decay_timeline_figure, build_ledger_breakdown_figure
 from app.ledger import (
@@ -191,7 +192,7 @@ def _render_sidebar() -> None:
 
 
 def _render_transit_tab() -> None:
-    st.subheader("🚚 Cold-Chain Transit Simulator")
+    st.header("🚚 Cold-Chain Transit Simulator")
     st.caption(
         "Simulate real-time remaining shelf life vs. static printed expiry dates. "
         "Pick a one-click scenario or drag the **AC Failure** slider."
@@ -365,7 +366,7 @@ def _render_transit_tab() -> None:
 
 
 def _render_vision_tab() -> None:
-    st.subheader("📸 Produce Photo Quick-Scan")
+    st.header("📸 Produce Photo Quick-Scan")
     st.caption(
         "Combine visual surface-spoilage inspection with storage temperature to route retail or kirana batches."
     )
@@ -550,7 +551,7 @@ def _render_vision_tab() -> None:
 
 
 def _render_ledger_tab() -> None:
-    st.subheader("📊 Surplus & Sustainability Impact Ledger")
+    st.header("📊 Surplus & Sustainability Impact Ledger")
     st.caption(
         "Cumulative food waste prevented, merchant value recovered (₹), and CO₂e emissions avoided across audited batches."
     )
@@ -659,3 +660,18 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
+    components.html(
+        """
+        <script>
+        const doc = window.parent.document;
+        doc.querySelectorAll('[data-baseweb="tab-list"], [data-testid="stDataFrame"]').forEach(el => {
+        if (!el.hasAttribute('tabindex')) {
+            el.setAttribute('tabindex', '0');
+            el.setAttribute('role', 'region');
+            el.setAttribute('aria-label', 'Interactive section');
+        }
+        });
+        </script>
+        """,
+        height=0,
+    )
