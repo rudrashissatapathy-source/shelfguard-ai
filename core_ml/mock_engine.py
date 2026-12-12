@@ -41,7 +41,10 @@ def _estimate_route_ambient_temp(origin_city: str, destination_city: str) -> flo
     return round((t1 + t2) / 2.0, 1)
 
 
-def mock_predict_transit(payload: Union[TransitInput, dict]) -> TransitOutput:
+def mock_predict_transit(
+    payload: Union[TransitInput, dict],
+    unit_price_override: Optional[float] = None,
+) -> TransitOutput:
     """Phase 1 Q10 thermal-decay stub matching the frozen TransitOutput schema.
 
     Teammate 1 will swap this in Phase 2 with `spoilage_model.joblib` + SHAP + Open-Meteo.
@@ -96,6 +99,7 @@ def mock_predict_transit(payload: Union[TransitInput, dict]) -> TransitOutput:
         product_type=data.product_type,
         batch_weight_kg=data.batch_weight_kg,
         remaining_shelf_life_hours=remaining_hours,
+        unit_price_override=unit_price_override if unit_price_override is not None else data.unit_price_override,
     )
 
     return TransitOutput(
@@ -141,6 +145,7 @@ def mock_scan_image(
     product_hint: Optional[str] = None,
     storage_temp_c: float = 24.0,
     batch_weight_kg: float = 100.0,
+    unit_price_override: Optional[float] = None,
 ) -> VisionOutput:
     """Phase 1 vision stub matching the frozen VisionOutput schema.
 
@@ -173,6 +178,7 @@ def mock_scan_image(
         product_type=detected_item.lower(),
         batch_weight_kg=batch_weight_kg,
         remaining_shelf_life_hours=remaining_hours,
+        unit_price_override=unit_price_override,
     )
 
     return VisionOutput(

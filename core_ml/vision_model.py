@@ -169,6 +169,7 @@ def predict_produce_image(
     batch_weight_kg: float = 100.0,
     model_path: Path = DEFAULT_VISION_MODEL_PATH,
     labels_path: Path = DEFAULT_LABELS_PATH,
+    unit_price_override: Optional[float] = None,
 ) -> VisionOutput:
     """Run ONNX Runtime CPU inference on center + 65% inner crops and map to VisionOutput."""
     bundle = _load_vision_bundle(str(model_path.resolve()), str(labels_path.resolve()))
@@ -272,6 +273,7 @@ def predict_produce_image(
         product_type=produce_key,
         batch_weight_kg=batch_weight_kg,
         remaining_shelf_life_hours=estimated_remaining_hours,
+        unit_price_override=unit_price_override,
     )
 
     return VisionOutput(

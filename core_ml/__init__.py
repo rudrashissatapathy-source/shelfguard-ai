@@ -28,15 +28,18 @@ from core_ml.weather import get_weather_status
 from schemas import TransitInput, TransitOutput, VisionOutput
 
 
-def predict_transit_spoilage(payload: Union[TransitInput, dict]) -> TransitOutput:
+def predict_transit_spoilage(
+    payload: Union[TransitInput, dict],
+    unit_price_override: Optional[float] = None,
+) -> TransitOutput:
     """Predict transit spoilage using the trained XGBoost + SHAP model when present.
 
     Falls back to `mock_engine.mock_predict_transit` only if `models/spoilage_model.joblib`
     is missing on disk.
     """
     if is_transit_model_available():
-        return _ml_predict_transit_spoilage(payload)
-    return mock_predict_transit(payload)
+        return _ml_predict_transit_spoilage(payload, unit_price_override=unit_price_override)
+    return mock_predict_transit(payload, unit_price_override=unit_price_override)
 
 
 def predict_produce_image(
@@ -44,6 +47,7 @@ def predict_produce_image(
     product_hint: Optional[str] = None,
     storage_temp_c: float = 24.0,
     batch_weight_kg: float = 100.0,
+    unit_price_override: Optional[float] = None,
 ) -> VisionOutput:
     """Inspect produce freshness using ONNX Runtime MobileNet when present.
 
@@ -56,6 +60,7 @@ def predict_produce_image(
             product_hint=product_hint,
             storage_temp_c=storage_temp_c,
             batch_weight_kg=batch_weight_kg,
+            unit_price_override=unit_price_override,
         )
     effective_hint = None if (product_hint or "").strip().lower() in {"", "auto-detect", "auto_detect", "auto"} else product_hint
     return mock_scan_image(
@@ -63,6 +68,7 @@ def predict_produce_image(
         product_hint=effective_hint,
         storage_temp_c=storage_temp_c,
         batch_weight_kg=batch_weight_kg,
+        unit_price_override=unit_price_override,
     )
 
 

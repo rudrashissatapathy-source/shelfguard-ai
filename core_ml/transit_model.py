@@ -249,6 +249,7 @@ def explain_shap_attributions(
 def predict_transit_spoilage(
     payload: Union[TransitInput, dict],
     model_path: Path = DEFAULT_MODEL_PATH,
+    unit_price_override: Optional[float] = None,
 ) -> TransitOutput:
     """Predict remaining shelf life with XGBoost + Open-Meteo weather + SHAP explanations."""
     data = payload if isinstance(payload, TransitInput) else TransitInput.model_validate(payload)
@@ -285,6 +286,7 @@ def predict_transit_spoilage(
         product_type=data.product_type,
         batch_weight_kg=data.batch_weight_kg,
         remaining_shelf_life_hours=remaining_hours,
+        unit_price_override=unit_price_override if unit_price_override is not None else data.unit_price_override,
     )
 
     return TransitOutput(

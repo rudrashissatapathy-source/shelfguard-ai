@@ -28,6 +28,34 @@ def test_routing_tiers_and_discounts() -> None:
     assert spoiled.estimated_value_saved_inr == 0.0
 
 
+def test_unit_price_override_across_routing_tiers() -> None:
+    # GREEN_STANDARD: discount 0%, absorption 1.0
+    green_default = compute_routing_decision("tomatoes", 100.0, 72.0, unit_price_override=None)
+    assert green_default.risk_tier == "GREEN_STANDARD"
+    assert green_default.estimated_value_saved_inr == 4200.0
+
+    green_override = compute_routing_decision("tomatoes", 100.0, 72.0, unit_price_override=80.0)
+    assert green_override.risk_tier == "GREEN_STANDARD"
+    assert green_override.estimated_value_saved_inr == 8000.0
+
+    # AMBER_MARKDOWN: discount scales between 15-40%, absorption 0.92
+    amber = compute_routing_decision("milk", 100.0, 32.0, unit_price_override=100.0)
+    assert amber.risk_tier == "AMBER_MARKDOWN"
+    expected_amber = round(100.0 * 100.0 * (1.0 - amber.recommended_discount_pct / 100.0) * 0.92, 2)
+    assert amber.estimated_value_saved_inr == expected_amber
+
+    # RED_RESCUE: discount scales between 50-70%, absorption 0.85
+    red = compute_routing_decision("tomatoes", 100.0, 12.0, unit_price_override=120.0)
+    assert red.risk_tier == "RED_RESCUE"
+    expected_red = round(100.0 * 120.0 * (1.0 - red.recommended_discount_pct / 100.0) * 0.85, 2)
+    assert red.estimated_value_saved_inr == expected_red
+
+    # SPOILED_DISPOSE: always 0 regardless of unit price override
+    spoiled = compute_routing_decision("poultry", 150.0, 3.0, unit_price_override=500.0)
+    assert spoiled.risk_tier == "SPOILED_DISPOSE"
+    assert spoiled.estimated_value_saved_inr == 0.0
+
+
 def test_ac_failure_reduces_remaining_shelf_life() -> None:
     base = TransitInput(
         product_type="milk",
@@ -140,20 +168,31 @@ def test_streamlit_ui_end_to_end() -> None:
     assert transit_btn.disabled is True
     assert transit_btn.label == "Committed to Ledger"
 
-    # Changing a parameter re-enables Commit
+    # Changing a parameter (including unit price) re-enables Commit
     at.button(key="preset_puri_greens_clean").click().run()
     assert at.button(key="log_transit_btn").disabled is False
+    assert at.session_state["transit_unit_price"] == 75.0
+
+    at.number_input(key="transit_unit_price").set_value(100.0).run()
+    assert len(at.exception) == 0
+    assert at.session_state["transit_unit_price"] == 100.0
 
     # Click a sample produce scan button and commit scan to the Impact Ledger
     at.button(key="sample_fresh_apple.png").click().run()
     assert len(at.exception) == 0
     assert at.session_state["scan_product_hint"] == "apple"
+    assert at.session_state["scan_unit_price"] == 110.0
 
     at.button(key="log_scan_btn").click().run()
     assert len(at.exception) == 0
     assert len(at.session_state["ledger_entries"]) == 2
     assert at.button(key="log_scan_btn").disabled is True
     assert at.button(key="log_scan_btn").label == "Committed to Ledger"
+
+    # Editing scan unit price re-enables scan commit
+    at.number_input(key="scan_unit_price").set_value(145.0).run()
+    assert len(at.exception) == 0
+    assert at.button(key="log_scan_btn").disabled is False
 
     # Reset back to zero, then verify commit button re-enables and Load Sample History populates preset entries
     at.button(key="reset_ledger_zero_btn").click().run()
@@ -164,4 +203,9 @@ def test_streamlit_ui_end_to_end() -> None:
     at.button(key="load_sample_history_btn").click().run()
     assert len(at.exception) == 0
     assert len(at.session_state["ledger_entries"]) == 3
+    # Underlying ledger keeps raw RiskTier codes while display dataframe formats human-readable labels
+    assert at.session_state["ledger_entries"][0].risk_tier == "AMBER_MARKDOWN"
+    rendered_tiers = set(at.dataframe[0].value["Risk Tier"].tolist())
+    assert "Markdown / Surplus" in rendered_tiers
+    assert "AMBER_MARKDOWN" not in rendered_tiers
 

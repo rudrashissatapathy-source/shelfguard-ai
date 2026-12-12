@@ -135,9 +135,15 @@ def compute_routing_decision(
     product_type: str,
     batch_weight_kg: float,
     remaining_shelf_life_hours: float,
+    unit_price_override: float | None = None,
 ) -> RoutingDecision:
     """Map remaining shelf life and batch economics into a concrete routing action."""
-    price_inr, _, safety_cutoff = get_product_economics(product_type)
+    default_price_inr, _, safety_cutoff = get_product_economics(product_type)
+    price_inr = (
+        float(unit_price_override)
+        if unit_price_override is not None and unit_price_override > 0
+        else default_price_inr
+    )
     gross_value_inr = max(batch_weight_kg, 0.0) * price_inr
 
     if remaining_shelf_life_hours < safety_cutoff:

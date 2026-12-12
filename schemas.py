@@ -18,6 +18,7 @@ class TransitInput(BaseModel):
     storage_temp_c: float
     humidity_pct: float = Field(..., ge=0, le=100)
     ac_failure_hours: float = Field(0.0, ge=0)
+    unit_price_override: Optional[float] = Field(default=None, gt=0)
 
 
 class RoutingDecision(BaseModel):
