@@ -96,3 +96,34 @@ def test_impact_ledger_summary() -> None:
     assert summary["total_food_saved_kg"] > 0
     assert summary["total_revenue_inr"] > 0
     assert summary["total_co2_kg"] > 0
+
+
+def test_streamlit_ui_end_to_end() -> None:
+    from pathlib import Path
+    from streamlit.testing.v1 import AppTest
+
+    entrypoint = Path(__file__).resolve().parent.parent / "streamlit_app.py"
+    at = AppTest.from_file(entrypoint, default_timeout=30)
+    at.run()
+    assert len(at.exception) == 0
+    assert len(at.tabs) == 3
+
+    # Click a second demo preset and commit a batch to the Impact Ledger
+    at.button(key="preset_nashik_tomatoes_haul").click().run()
+    assert len(at.exception) == 0
+    assert at.session_state["transit_product_type"] == "tomatoes"
+
+    initial_count = len(at.session_state["ledger_entries"])
+    at.button(key="log_transit_btn").click().run()
+    assert len(at.exception) == 0
+    assert len(at.session_state["ledger_entries"]) == initial_count + 1
+
+    # Click a sample produce scan button and commit scan to the Impact Ledger
+    at.button(key="sample_fresh_apple.png").click().run()
+    assert len(at.exception) == 0
+    assert at.session_state["scan_product_hint"] == "apple"
+
+    at.button(key="log_scan_btn").click().run()
+    assert len(at.exception) == 0
+    assert len(at.session_state["ledger_entries"]) == initial_count + 2
+

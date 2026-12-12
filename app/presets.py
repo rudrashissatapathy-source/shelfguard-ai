@@ -93,6 +93,12 @@ CITY_OPTIONS: List[str] = [
     "Kolkata",
     "Visakhapatnam",
     "Raipur",
+    "Delhi",
+    "Mumbai",
+    "Bengaluru",
+    "Chennai",
+    "Hyderabad",
+    "Pune",
 ]
 
 SAMPLE_PRODUCE_SPECS: Dict[str, Dict[str, str]] = {

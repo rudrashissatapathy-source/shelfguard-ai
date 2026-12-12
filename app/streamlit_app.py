@@ -133,7 +133,7 @@ def _render_transit_tab() -> None:
     preset_cols = st.columns(len(TRANSIT_PRESETS))
     for col, preset in zip(preset_cols, TRANSIT_PRESETS):
         with col:
-            if st.button(preset.title, key=f"preset_{preset.preset_id}", use_container_width=True):
+            if st.button(preset.title, key=f"preset_{preset.preset_id}", width="stretch"):
                 _apply_preset(preset.payload)
                 st.rerun()
 
@@ -208,19 +208,9 @@ def _render_transit_tab() -> None:
             ac_failure_hours=ac_failure_hours,
         )
 
-    try:
-        from core_ml.transit_model import is_transit_model_available
-        from core_ml.transit_model import predict_transit_spoilage as _real_predict_transit
-    except ImportError:
-        is_transit_model_available = None
-        _real_predict_transit = None
-
-    if is_transit_model_available is not None and is_transit_model_available() and _real_predict_transit is not None:
-        output = _real_predict_transit(current_input)
-        is_real_ml = True
-    else:
-        output = predict_transit_spoilage(current_input)
-        is_real_ml = False
+    output = predict_transit_spoilage(current_input)
+    engine_diag = get_engine_status()
+    is_real_ml = "XGBoost" in engine_diag["transit_model"]
 
     with right_col:
         kpi1, kpi2, kpi3, kpi4 = st.columns(4)
@@ -237,13 +227,12 @@ def _render_transit_tab() -> None:
         _render_routing_card(output.decision)
         st.plotly_chart(
             build_decay_timeline_figure(current_input, output),
-            use_container_width=True,
+            width="stretch",
         )
 
         st.markdown("#### Top Risk Drivers (SHAP Attribution)" if is_real_ml else "#### Top Risk Drivers")
         for factor in output.top_risk_factors:
             st.markdown(f"- {factor}")
-        engine_diag = get_engine_status()
         st.caption(
             f"Transit Engine: {engine_diag['transit_model']} · Weather: {engine_diag['weather_source']}"
         )
@@ -273,7 +262,7 @@ def _render_vision_tab() -> None:
     sample_cols = st.columns(len(SAMPLE_PRODUCE_SPECS))
     for col, (filename, meta) in zip(sample_cols, SAMPLE_PRODUCE_SPECS.items()):
         with col:
-            if st.button(f"Sample: {meta['label']}", key=f"sample_{filename}", use_container_width=True):
+            if st.button(f"Sample: {meta['label']}", key=f"sample_{filename}", width="stretch"):
                 _apply_sample_produce(filename)
                 st.rerun()
 
@@ -334,7 +323,7 @@ def _render_vision_tab() -> None:
 
     img_col, res_col = st.columns([1.0, 1.5], gap="large")
     with img_col:
-        st.image(image_bytes, caption=image_label, use_container_width=True)
+        st.image(image_bytes, caption=image_label, width="stretch")
         st.progress(int(vision_out.freshness_score_pct), text=f"Visual Freshness Index: {vision_out.freshness_score_pct:.1f}/100")
 
     with res_col:
@@ -381,9 +370,9 @@ def _render_ledger_tab() -> None:
     c4.metric("Active Rescues / Markdowns", f"{int(summary['rescued_batches'])} / {int(summary['total_batches'])}")
 
     if entries:
-        st.plotly_chart(build_ledger_breakdown_figure(entries), use_container_width=True)
+        st.plotly_chart(build_ledger_breakdown_figure(entries), width="stretch")
         df = ledger_to_dataframe(entries)
-        st.dataframe(df, use_container_width=True, hide_index=True)
+        st.dataframe(df, width="stretch", hide_index=True)
 
         action_col1, action_col2 = st.columns([1, 4])
         with action_col1:
@@ -392,7 +381,7 @@ def _render_ledger_tab() -> None:
                 data=df.to_csv(index=False).encode("utf-8"),
                 file_name="shelfguard_impact_ledger.csv",
                 mime="text/csv",
-                use_container_width=True,
+                width="stretch",
             )
         with action_col2:
             if st.button("🔄 Reset to Seed Demo Batches", key="reset_ledger_btn"):
