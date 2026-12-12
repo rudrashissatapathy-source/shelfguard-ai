@@ -131,6 +131,19 @@ def test_streamlit_ui_end_to_end() -> None:
     assert len(at.exception) == 0
     assert len(at.session_state["ledger_entries"]) == 1
 
+    # Sidebar Live Session Impact updated immediately on the same click (not lagged at 0.0 kg)
+    sidebar_food_metric = next(m for m in at.sidebar.metric if m.label == "Food Saved")
+    assert sidebar_food_metric.value != "0.0 kg"
+
+    # Unchanged simulation disables Commit button as "Committed to Ledger"
+    transit_btn = at.button(key="log_transit_btn")
+    assert transit_btn.disabled is True
+    assert transit_btn.label == "Committed to Ledger"
+
+    # Changing a parameter re-enables Commit
+    at.button(key="preset_puri_greens_clean").click().run()
+    assert at.button(key="log_transit_btn").disabled is False
+
     # Click a sample produce scan button and commit scan to the Impact Ledger
     at.button(key="sample_fresh_apple.png").click().run()
     assert len(at.exception) == 0
@@ -139,11 +152,14 @@ def test_streamlit_ui_end_to_end() -> None:
     at.button(key="log_scan_btn").click().run()
     assert len(at.exception) == 0
     assert len(at.session_state["ledger_entries"]) == 2
+    assert at.button(key="log_scan_btn").disabled is True
+    assert at.button(key="log_scan_btn").label == "Committed to Ledger"
 
-    # Reset back to zero, then verify Load Sample History populates preset entries
+    # Reset back to zero, then verify commit button re-enables and Load Sample History populates preset entries
     at.button(key="reset_ledger_zero_btn").click().run()
     assert len(at.exception) == 0
     assert len(at.session_state["ledger_entries"]) == 0
+    assert at.button(key="log_scan_btn").disabled is False
 
     at.button(key="load_sample_history_btn").click().run()
     assert len(at.exception) == 0

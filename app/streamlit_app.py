@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import sys
 from pathlib import Path
 
@@ -56,6 +57,12 @@ def _init_session_state() -> None:
         st.session_state["ledger_entries"] = []
     if "batch_counter" not in st.session_state:
         st.session_state["batch_counter"] = 101
+    if "last_committed_transit_sig" not in st.session_state:
+        st.session_state["last_committed_transit_sig"] = None
+    if "last_committed_scan_sig" not in st.session_state:
+        st.session_state["last_committed_scan_sig"] = None
+    if "pending_toast" not in st.session_state:
+        st.session_state["pending_toast"] = None
     if "transit_product_type" not in st.session_state:
         _apply_preset(TRANSIT_PRESETS[0].payload)
     if "selected_sample_image" not in st.session_state:
@@ -238,7 +245,25 @@ def _render_transit_tab() -> None:
             f"Transit Engine: {engine_diag['transit_model']} · Weather: {engine_diag['weather_source']}"
         )
 
-        if st.button("➕ Commit Batch to Impact Ledger", type="primary", key="log_transit_btn"):
+        transit_sig = (
+            current_input.product_type,
+            float(current_input.batch_weight_kg),
+            current_input.origin_city,
+            current_input.destination_city,
+            float(current_input.transit_hours),
+            float(current_input.storage_temp_c),
+            float(current_input.humidity_pct),
+            float(current_input.ac_failure_hours),
+        )
+        transit_committed = st.session_state.get("last_committed_transit_sig") == transit_sig
+        transit_btn_label = "Committed to Ledger" if transit_committed else "➕ Commit Batch to Impact Ledger"
+
+        if st.button(
+            transit_btn_label,
+            type="primary",
+            key="log_transit_btn",
+            disabled=transit_committed,
+        ):
             batch_num = st.session_state["batch_counter"]
             st.session_state["batch_counter"] += 1
             entry = build_impact_entry(
@@ -251,7 +276,9 @@ def _render_transit_tab() -> None:
                 decision=output.decision,
             )
             st.session_state["ledger_entries"].insert(0, entry)
-            st.toast(f"Logged {entry.batch_id} ({entry.risk_tier}) to Impact Ledger!")
+            st.session_state["last_committed_transit_sig"] = transit_sig
+            st.session_state["pending_toast"] = f"Logged {entry.batch_id} ({entry.risk_tier}) to Impact Ledger!"
+            st.rerun()
 
 
 def _render_vision_tab() -> None:
@@ -375,7 +402,23 @@ def _render_vision_tab() -> None:
         vision_diag = get_engine_status()
         st.caption(f"Vision Engine: {vision_diag['vision_model']}")
 
-        if st.button("➕ Commit Scan to Impact Ledger", type="primary", key="log_scan_btn"):
+        image_digest = hashlib.sha256(image_bytes).hexdigest()
+        scan_sig = (
+            image_digest,
+            image_label,
+            product_hint,
+            float(scan_weight_kg),
+            float(scan_temp_c),
+        )
+        scan_committed = st.session_state.get("last_committed_scan_sig") == scan_sig
+        scan_btn_label = "Committed to Ledger" if scan_committed else "➕ Commit Scan to Impact Ledger"
+
+        if st.button(
+            scan_btn_label,
+            type="primary",
+            key="log_scan_btn",
+            disabled=scan_committed,
+        ):
             batch_num = st.session_state["batch_counter"]
             st.session_state["batch_counter"] += 1
             entry = build_impact_entry(
@@ -388,7 +431,9 @@ def _render_vision_tab() -> None:
                 decision=vision_out.decision,
             )
             st.session_state["ledger_entries"].insert(0, entry)
-            st.toast(f"Logged {entry.batch_id} ({entry.risk_tier}) to Impact Ledger!")
+            st.session_state["last_committed_scan_sig"] = scan_sig
+            st.session_state["pending_toast"] = f"Logged {entry.batch_id} ({entry.risk_tier}) to Impact Ledger!"
+            st.rerun()
 
 
 def _render_ledger_tab() -> None:
@@ -424,11 +469,15 @@ def _render_ledger_tab() -> None:
             if st.button("📋 Load Sample History", key="load_sample_history_btn", width="stretch"):
                 st.session_state["ledger_entries"] = seed_initial_ledger()
                 st.session_state["batch_counter"] = 104
+                st.session_state["last_committed_transit_sig"] = None
+                st.session_state["last_committed_scan_sig"] = None
                 st.rerun()
         with action_col3:
             if st.button("🗑️ Reset to Zero", key="reset_ledger_zero_btn", width="stretch"):
                 st.session_state["ledger_entries"] = []
                 st.session_state["batch_counter"] = 101
+                st.session_state["last_committed_transit_sig"] = None
+                st.session_state["last_committed_scan_sig"] = None
                 st.rerun()
     else:
         st.info(
@@ -439,6 +488,8 @@ def _render_ledger_tab() -> None:
             if st.button("📋 Load Sample History", key="load_sample_history_btn", width="stretch"):
                 st.session_state["ledger_entries"] = seed_initial_ledger()
                 st.session_state["batch_counter"] = 104
+                st.session_state["last_committed_transit_sig"] = None
+                st.session_state["last_committed_scan_sig"] = None
                 st.rerun()
         with btn_col2:
             if st.button(
@@ -449,6 +500,8 @@ def _render_ledger_tab() -> None:
             ):
                 st.session_state["ledger_entries"] = []
                 st.session_state["batch_counter"] = 101
+                st.session_state["last_committed_transit_sig"] = None
+                st.session_state["last_committed_scan_sig"] = None
                 st.rerun()
 
 
@@ -460,6 +513,9 @@ def main() -> None:
         initial_sidebar_state="expanded",
     )
     _init_session_state()
+    if st.session_state.get("pending_toast"):
+        st.toast(st.session_state["pending_toast"])
+        st.session_state["pending_toast"] = None
     _render_sidebar()
 
     st.title("🛡️ ShelfGuard AI")
