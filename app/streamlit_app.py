@@ -53,13 +53,14 @@ def _apply_sample_produce(filename: str) -> None:
 
 def _init_session_state() -> None:
     if "ledger_entries" not in st.session_state:
-        st.session_state["ledger_entries"] = seed_initial_ledger()
+        st.session_state["ledger_entries"] = []
     if "batch_counter" not in st.session_state:
-        st.session_state["batch_counter"] = 104
+        st.session_state["batch_counter"] = 101
     if "transit_product_type" not in st.session_state:
         _apply_preset(TRANSIT_PRESETS[0].payload)
     if "selected_sample_image" not in st.session_state:
         _apply_sample_produce("ripe_banana.png")
+        st.session_state["scan_product_hint"] = "Auto-Detect"
 
 
 def _render_routing_card(decision: RoutingDecision) -> None:
@@ -266,6 +267,9 @@ def _render_vision_tab() -> None:
                 _apply_sample_produce(filename)
                 st.rerun()
 
+    st.caption(
+        "📷 Tip: Center the produce item alone on a plain, well-lit surface for best accuracy."
+    )
     uploaded = st.file_uploader(
         "Or upload a produce photo (JPG / PNG)",
         type=["jpg", "jpeg", "png"],
@@ -277,7 +281,16 @@ def _render_vision_tab() -> None:
 
     ctrl_col1, ctrl_col2, ctrl_col3 = st.columns(3)
     with ctrl_col1:
-        hint_options = ["apple", "banana", "tomato", "leafy_greens"]
+        hint_options = [
+            "Auto-Detect",
+            "apple",
+            "banana",
+            "bitter_gourd",
+            "capsicum",
+            "orange",
+            "tomato",
+            "leafy_greens",
+        ]
         product_hint = st.selectbox(
             "Produce Type",
             options=hint_options,
@@ -314,12 +327,27 @@ def _render_vision_tab() -> None:
         st.warning("No sample image found on disk. Upload a JPG or PNG image above to scan.")
         return
 
-    vision_out = predict_produce_image(
-        image_bytes=image_bytes,
-        product_hint=product_hint,
-        storage_temp_c=scan_temp_c,
-        batch_weight_kg=scan_weight_kg,
-    )
+    try:
+        from core_ml.vision_model import is_vision_model_available
+        from core_ml.vision_model import predict_produce_image as _onnx_predict_vision
+    except ImportError:
+        is_vision_model_available = None
+        _onnx_predict_vision = None
+
+    if is_vision_model_available is not None and is_vision_model_available() and _onnx_predict_vision is not None:
+        vision_out = _onnx_predict_vision(
+            image_bytes=image_bytes,
+            product_hint=product_hint,
+            storage_temp_c=scan_temp_c,
+            batch_weight_kg=scan_weight_kg,
+        )
+    else:
+        vision_out = predict_produce_image(
+            image_bytes=image_bytes,
+            product_hint=product_hint,
+            storage_temp_c=scan_temp_c,
+            batch_weight_kg=scan_weight_kg,
+        )
 
     img_col, res_col = st.columns([1.0, 1.5], gap="large")
     with img_col:
@@ -327,16 +355,25 @@ def _render_vision_tab() -> None:
         st.progress(int(vision_out.freshness_score_pct), text=f"Visual Freshness Index: {vision_out.freshness_score_pct:.1f}/100")
 
     with res_col:
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Classification", vision_out.freshness_label)
-        m2.metric("Confidence", f"{vision_out.confidence_pct:.1f}%")
-        m3.metric("Est. Remaining Life", f"{vision_out.estimated_remaining_hours:.1f} h")
+        display_classification = {
+            "Fresh": "Fresh",
+            "Stale / Ripe": "Aging/Markdown",
+            "Spoiled / Rotten": "Stale",
+        }.get(vision_out.freshness_label, vision_out.freshness_label)
+
+        m1, m2, m3, m4 = st.columns(4)
+        m1.metric("Detected Item", vision_out.detected_item)
+        m2.metric("Classification", display_classification)
+        m3.metric("Confidence", f"{vision_out.confidence_pct:.1f}%")
+        m4.metric("Est. Remaining Life", f"{vision_out.estimated_remaining_hours:.1f} h")
 
         _render_routing_card(vision_out.decision)
 
         st.markdown("#### Visual & Thermal Audit Cues")
         for cue in vision_out.visual_cues:
             st.markdown(f"- {cue}")
+        vision_diag = get_engine_status()
+        st.caption(f"Vision Engine: {vision_diag['vision_model']}")
 
         if st.button("➕ Commit Scan to Impact Ledger", type="primary", key="log_scan_btn"):
             batch_num = st.session_state["batch_counter"]
@@ -344,7 +381,7 @@ def _render_vision_tab() -> None:
             entry = build_impact_entry(
                 batch_id=f"SG-{batch_num}",
                 source_mode="Produce Quick-Scan",
-                product_type=product_hint,
+                product_type=vision_out.detected_item.lower().replace(" ", "_"),
                 route_or_label=image_label,
                 batch_weight_kg=scan_weight_kg,
                 remaining_shelf_life_hours=vision_out.estimated_remaining_hours,
@@ -374,7 +411,7 @@ def _render_ledger_tab() -> None:
         df = ledger_to_dataframe(entries)
         st.dataframe(df, width="stretch", hide_index=True)
 
-        action_col1, action_col2 = st.columns([1, 4])
+        action_col1, action_col2, action_col3, _ = st.columns([1.2, 1.3, 1.1, 2.4])
         with action_col1:
             st.download_button(
                 "⬇️ Export Ledger CSV",
@@ -384,11 +421,35 @@ def _render_ledger_tab() -> None:
                 width="stretch",
             )
         with action_col2:
-            if st.button("🔄 Reset to Seed Demo Batches", key="reset_ledger_btn"):
+            if st.button("📋 Load Sample History", key="load_sample_history_btn", width="stretch"):
                 st.session_state["ledger_entries"] = seed_initial_ledger()
+                st.session_state["batch_counter"] = 104
+                st.rerun()
+        with action_col3:
+            if st.button("🗑️ Reset to Zero", key="reset_ledger_zero_btn", width="stretch"):
+                st.session_state["ledger_entries"] = []
+                st.session_state["batch_counter"] = 101
                 st.rerun()
     else:
-        st.info("No batches logged yet. Simulate a transit route or scan produce to add entries.")
+        st.info(
+            "No scans or transit batches committed yet. Run a simulation or scan and click Commit to track live impact, or load sample history."
+        )
+        btn_col1, btn_col2, _ = st.columns([1.3, 1.1, 3.6])
+        with btn_col1:
+            if st.button("📋 Load Sample History", key="load_sample_history_btn", width="stretch"):
+                st.session_state["ledger_entries"] = seed_initial_ledger()
+                st.session_state["batch_counter"] = 104
+                st.rerun()
+        with btn_col2:
+            if st.button(
+                "🗑️ Reset to Zero",
+                key="reset_ledger_zero_btn",
+                width="stretch",
+                disabled=True,
+            ):
+                st.session_state["ledger_entries"] = []
+                st.session_state["batch_counter"] = 101
+                st.rerun()
 
 
 def main() -> None:
