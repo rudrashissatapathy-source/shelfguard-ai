@@ -1,52 +1,68 @@
 # 🛡️ ShelfGuard AI
 
-**Dynamic Cold-Chain Shelf-Life Predictor & Save-Before-Spoil Surplus Router**  
-Built for **HackOdisha 6.0** in 100% Python (Streamlit + Pydantic + Plotly + XGBoost/PyTorch).
+**Dynamic Cold-Chain Shelf-Life Prediction & Save-Before-Spoil Surplus Router**  
+Built for **HackOdisha 6.0** in 100% Python (**Streamlit + Pydantic + Plotly + XGBoost + SHAP + ONNX MobileNetV3 + Open-Meteo**).
 
 ---
 
-## Architecture & Two-Person Ownership
+## Why ShelfGuard AI?
 
-| Folder / File | Owner | Branch | Purpose |
-| :--- | :--- | :--- | :--- |
-| `schemas.py` | Shared (Frozen) | `main` | Pydantic contract (`TransitInput`, `TransitOutput`, `VisionOutput`, `RoutingDecision`) |
-| `core_ml/` | Teammate 1 | `feat/ml-engine` | Arrhenius/Q10 data, `spoilage_model.joblib`, SHAP top-3 factors, MobileNetV3 (`produce_vision.pth`), Open-Meteo route weather |
-| `app/` & `streamlit_app.py` | Teammate 2 | `feat/product-ui` | Action & Surplus Router (`router.py`), 4 Demo Presets (`presets.py`), 3-Tab Streamlit UI (`streamlit_app.py`), Impact Ledger (`ledger.py`) |
+In India, **30–40% of perishable produce, dairy, and poultry spoils in transit** because printed *"Best Before"* dates assume ideal cold-chain conditions. ShelfGuard AI replaces static expiry labels with **real-time remaining shelf-life prediction** and **automated surplus routing**, working both with sensor logs and via a **zero-hardware fallback** (route ambient weather + transit duration) for uninstrumented local trucks.
 
 ---
 
-## Frozen Interface (`core_ml/__init__.py`)
+## Key Capabilities
 
-Teammate 2's UI calls **only** these two functions:
-- `predict_transit_spoilage(payload: TransitInput | dict) -> TransitOutput`
-- `predict_produce_image(image_bytes: bytes, product_hint: str | None = None, storage_temp_c: float = 24.0, batch_weight_kg: float = 100.0) -> VisionOutput`
+1. **🚚 Cold-Chain Transit Simulator**
+   - Uses a physics-calibrated **$Q_{10}$ Arrhenius + XGBoost regressor** (`models/spoilage_model.joblib`) enriched with live **Open-Meteo** route weather (`core_ml/weather.py`, with automatic offline city fallback).
+   - Interactive **AC / Cooling Failure** slider visualizes the live decay trajectory against the static printed date.
+   - **TreeSHAP** top-3 attribution explains *why* shelf life dropped (e.g., AC breakdown hours, elevated chamber humidity, route heat).
 
-When Teammate 1 finishes training in Phase 2, update `core_ml/__init__.py` to point these two functions to the live `.joblib`, `.pth`, and Open-Meteo modules—no edits to `app/` required.
+2. **📸 Produce Photo Quick-Scan**
+   - Lightweight **MobileNetV3 ONNX** classifier (`models/produce_vision.onnx`, 12 classes across fresh/stale apple, banana, bitter gourd, capsicum, orange, and tomato) running on CPU via `onnxruntime`.
+   - Supports **Auto-Detect** or constrained produce selection, combining visual freshness with display/storage temperature.
+
+3. **🎯 Save-Before-Spoil Action Router & 📊 Impact Ledger**
+   - `GREEN_STANDARD`: Clear for standard full-margin retail.
+   - `AMBER_MARKDOWN`: Prioritize **FEFO** urban dark-store dispatch with dynamic `15%–40%` markdown.
+   - `RED_RESCUE`: Trigger same-evening `50%–70%` flash rescue for cloud kitchens & local food-rescue NGOs.
+   - `SPOILED_DISPOSE`: Food-safety hold; divert to biogas / composting.
+   - **Impact Ledger** tracks total **food saved (kg)**, **merchant revenue recovered (₹)**, and **CO₂e emissions avoided (kg)** with CSV export.
+
+---
+
+## Architecture
+
+| Path | Purpose |
+| :--- | :--- |
+| `schemas.py` | Shared Pydantic contracts (`TransitInput`, `TransitOutput`, `VisionOutput`, `RoutingDecision`, `ImpactEntry`) |
+| `core_ml/transit_model.py` | XGBoost + TreeSHAP remaining shelf-life predictor |
+| `core_ml/vision_model.py` | ONNX Runtime CPU MobileNetV3 produce freshness classifier |
+| `core_ml/weather.py` | Live Open-Meteo geocoding & weather fetcher with cached offline fallback |
+| `app/router.py` | Action & Surplus Router economics, dynamic markdown %, and CO₂e factors |
+| `app/presets.py` | Pre-loaded Odisha & interstate transit scenarios + sample produce specs |
+| `app/charts.py` | Plotly decay timeline and category sustainability charts |
+| `app/ledger.py` | Session ledger aggregation, sample history, and CSV export |
+| `streamlit_app.py` | Root entrypoint for local execution & Streamlit Community Cloud |
 
 ---
 
 ## Quickstart (Local Run)
 
 ```bash
-python -m venv .venv
-# Windows PowerShell:
-.\.venv\Scripts\Activate.ps1
-
 pip install -r requirements.txt
-python scripts/generate_sample_images.py
 streamlit run streamlit_app.py
 ```
 
-Run tests:
+Run the full automated test suite (18 unit + ONNX + SHAP + Streamlit E2E tests):
 ```bash
-pytest -q
+pytest -v
 ```
 
 ---
 
 ## 1-Click Cloud Deployment (Streamlit Community Cloud)
 
-1. Push `main` to GitHub.
-2. Go to [share.streamlit.io](https://share.streamlit.io) → **New app**.
-3. Select your repo, branch `main`, and main file path: **`streamlit_app.py`**.
-4. Click **Deploy** (takes ~2 minutes).
+1. Go to [share.streamlit.io](https://share.streamlit.io) → **Create app**.
+2. Select repository `rudrashissatapathy-source/shelfguard-ai`, branch `main`, and main file path **`streamlit_app.py`**.
+3. Click **Deploy**.
