@@ -7,20 +7,25 @@ and `get_engine_status` from this package (`feat/product-ui`).
 
 from __future__ import annotations
 
-from typing import Dict, Union
+from typing import Dict, Optional, Union
 
 from core_ml.mock_engine import (
     get_engine_status as _mock_get_engine_status,
     mock_predict_transit,
-    predict_produce_image,
+    mock_scan_image,
 )
 from core_ml.transit_model import (
     get_transit_model_status,
     is_transit_model_available,
     predict_transit_spoilage as _ml_predict_transit_spoilage,
 )
+from core_ml.vision_model import (
+    get_vision_model_status,
+    is_vision_model_available,
+    predict_produce_image as _onnx_predict_produce_image,
+)
 from core_ml.weather import get_weather_status
-from schemas import TransitInput, TransitOutput
+from schemas import TransitInput, TransitOutput, VisionOutput
 
 
 def predict_transit_spoilage(payload: Union[TransitInput, dict]) -> TransitOutput:
@@ -34,16 +39,43 @@ def predict_transit_spoilage(payload: Union[TransitInput, dict]) -> TransitOutpu
     return mock_predict_transit(payload)
 
 
+def predict_produce_image(
+    image_bytes: bytes,
+    product_hint: Optional[str] = None,
+    storage_temp_c: float = 24.0,
+    batch_weight_kg: float = 100.0,
+) -> VisionOutput:
+    """Inspect produce freshness using ONNX Runtime MobileNet when present.
+
+    Falls back to `mock_engine.mock_scan_image` only if `models/produce_vision.onnx`
+    is missing on disk.
+    """
+    if is_vision_model_available():
+        return _onnx_predict_produce_image(
+            image_bytes=image_bytes,
+            product_hint=product_hint,
+            storage_temp_c=storage_temp_c,
+            batch_weight_kg=batch_weight_kg,
+        )
+    effective_hint = None if (product_hint or "").strip().lower() in {"", "auto-detect", "auto_detect", "auto"} else product_hint
+    return mock_scan_image(
+        image_bytes=image_bytes,
+        product_hint=effective_hint,
+        storage_temp_c=storage_temp_c,
+        batch_weight_kg=batch_weight_kg,
+    )
+
+
 def get_engine_status() -> Dict[str, str]:
     """Report active inference backend mode for UI diagnostics."""
     mock_status = _mock_get_engine_status()
-    if is_transit_model_available():
-        return {
-            "transit_model": get_transit_model_status(),
-            "vision_model": mock_status["vision_model"],
-            "weather_source": get_weather_status(),
-        }
-    return mock_status
+    transit_ready = is_transit_model_available()
+    vision_ready = is_vision_model_available()
+    return {
+        "transit_model": get_transit_model_status() if transit_ready else mock_status["transit_model"],
+        "vision_model": get_vision_model_status() if vision_ready else mock_status["vision_model"],
+        "weather_source": get_weather_status() if transit_ready else mock_status["weather_source"],
+    }
 
 
 __all__ = [

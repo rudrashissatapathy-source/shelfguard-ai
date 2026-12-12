@@ -79,7 +79,12 @@ def test_vision_stub_distinguishes_bright_vs_dark_produce() -> None:
 
 
 def test_impact_ledger_summary() -> None:
-    entries = seed_initial_ledger()
+    empty_summary = summarize_ledger([])
+    assert empty_summary["total_batches"] == 0
+    assert empty_summary["total_food_saved_kg"] == 0.0
+    assert empty_summary["total_revenue_inr"] == 0.0
+    assert empty_summary["total_co2_kg"] == 0.0
+
     out = predict_transit_spoilage(TRANSIT_PRESETS[0].payload)
     new_entry = build_impact_entry(
         batch_id="SG-999",
@@ -90,12 +95,15 @@ def test_impact_ledger_summary() -> None:
         remaining_shelf_life_hours=out.remaining_shelf_life_hours,
         decision=out.decision,
     )
-    entries.append(new_entry)
-    summary = summarize_ledger(entries)
-    assert summary["total_batches"] == 4
-    assert summary["total_food_saved_kg"] > 0
-    assert summary["total_revenue_inr"] > 0
-    assert summary["total_co2_kg"] > 0
+    session_summary = summarize_ledger([new_entry])
+    assert session_summary["total_batches"] == 1
+    assert session_summary["total_food_saved_kg"] > 0
+    assert session_summary["total_revenue_inr"] > 0
+    assert session_summary["total_co2_kg"] > 0
+
+    seeded = seed_initial_ledger() + [new_entry]
+    seeded_summary = summarize_ledger(seeded)
+    assert seeded_summary["total_batches"] == 4
 
 
 def test_streamlit_ui_end_to_end() -> None:
@@ -108,15 +116,20 @@ def test_streamlit_ui_end_to_end() -> None:
     assert len(at.exception) == 0
     assert len(at.tabs) == 3
 
+    # Fresh session starts with an empty ledger and zeroed Live Session Impact metrics
+    assert len(at.session_state["ledger_entries"]) == 0
+    metric_values = [m.value for m in at.metric]
+    assert "0.0 kg" in metric_values
+    assert "₹0" in metric_values
+
     # Click a second demo preset and commit a batch to the Impact Ledger
     at.button(key="preset_nashik_tomatoes_haul").click().run()
     assert len(at.exception) == 0
     assert at.session_state["transit_product_type"] == "tomatoes"
 
-    initial_count = len(at.session_state["ledger_entries"])
     at.button(key="log_transit_btn").click().run()
     assert len(at.exception) == 0
-    assert len(at.session_state["ledger_entries"]) == initial_count + 1
+    assert len(at.session_state["ledger_entries"]) == 1
 
     # Click a sample produce scan button and commit scan to the Impact Ledger
     at.button(key="sample_fresh_apple.png").click().run()
@@ -125,5 +138,14 @@ def test_streamlit_ui_end_to_end() -> None:
 
     at.button(key="log_scan_btn").click().run()
     assert len(at.exception) == 0
-    assert len(at.session_state["ledger_entries"]) == initial_count + 2
+    assert len(at.session_state["ledger_entries"]) == 2
+
+    # Reset back to zero, then verify Load Sample History populates preset entries
+    at.button(key="reset_ledger_zero_btn").click().run()
+    assert len(at.exception) == 0
+    assert len(at.session_state["ledger_entries"]) == 0
+
+    at.button(key="load_sample_history_btn").click().run()
+    assert len(at.exception) == 0
+    assert len(at.session_state["ledger_entries"]) == 3
 
